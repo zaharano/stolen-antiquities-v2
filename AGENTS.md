@@ -18,8 +18,10 @@ there's a results screen and a shareable emoji grid.
 
 - **100% client-side.** No backend, no auth. Vite + React 19 + TypeScript, Tailwind v4,
   Leaflet via `react-leaflet` v5.
-- **Answers live in a static JSON file** (`public/data/seed-objects.json`). Object metadata
-  and images are fetched from the Met API at runtime. Map tiles come from Stadia Maps.
+- **Answers live in static JSON**: from 2026-12-15 a published day-by-day schedule
+  (`public/data/daily-v2.json`); before that, a computed pick from
+  `public/data/seed-objects.json`. Object metadata and images are fetched from the Met
+  API at runtime. Map tiles come from Stadia Maps.
 - **State lives in `localStorage`.**
 
 ## Commands
@@ -35,7 +37,8 @@ npm run preview   # serve dist/
 
 # Seed-list pipeline (offline, only when changing the object pool)
 npx tsx scripts/curate-seed-list.ts      # needs MetObjects.csv at repo root (gitignored, ~300MB, from github.com/metmuseum/openaccess)
-npx tsx scripts/geocode-and-finalize.ts  # candidates.json → public/data/seed-objects.json (deterministic)
+npx tsx scripts/geocode-and-finalize.ts  # candidates.json → seed-objects.json (v1, frozen) + scripts/pool-v2.json
+npm run schedule [-- --through YYYY-MM-DD]  # extend public/data/daily-v2.json from pool-v2.json (keeps published days)
 ```
 
 CI (`.github/workflows/ci.yml`) runs `npm ci`, lint, test and build, plus the Playwright
@@ -56,7 +59,9 @@ src/
   hooks/useGameState.ts    THE game state machine (init, placePin, guess, timeout, hints, next, results, loadError)
   hooks/useMediaQuery.ts   Live CSS media query (picks side-panel vs mobile layout)
   lib/
-    daily-selection.ts     Date → 10 seeds (seeded PRNG + Fisher–Yates). Determinism lives here.
+    daily-selection.ts     Date → 10 seeds: v1 seeded shuffle, v2 schedule lookup, practice picks. Version by date.
+    daily-schedule.ts      Pipeline-only: planDays() (zone balance, cooldown, spacing) + round order
+    zones.ts               Pipeline-only: 8 world zones; zoneFor() via nearest country centre
     scoring.ts             Distance, v1 + v2 score curves, medals, scoring zones, version-by-date, day number
     region-scale.ts        Pipeline-only: per-answer scoring scale from neighbouring country centres
     round.ts               ROUND_SECONDS and resolveRound(): turn a guess (or none) into a scored round
@@ -75,12 +80,15 @@ src/
     Timer.tsx              Countdown bar derived from the round's startedAt (survives reloads and background tabs)
     ResultsScreen.tsx      Totals, per-object cards, overview map (touch-gated), share sheet/clipboard, countdown
   index.css                Tailwind @theme tokens (colors/fonts), keyframes, Leaflet sepia filter
-public/data/seed-objects.json   283 objects: { objectID, lat, lng, difficulty, notes, scaleKm }
+public/data/seed-objects.json   v1 list, FROZEN: 283 objects { objectID, lat, lng, difficulty, notes, scaleKm }
+public/data/daily-v2.json       v2 schedule: { version, objects: {id: SeedObject}, days: {date: [ids]} }
 e2e/                       Playwright layout/behaviour tests (playwright.config.ts lists the device sizes)
 scripts/
   curate-seed-list.ts      MetObjects.csv → candidates.json (public domain + highlight + has country)
   geocode-and-finalize.ts  Static lookup tables CITY_COORDS / REGION_COORDS / COUNTRY_COORDS, difficulty heuristic,
-                           per-country caps, scaleKm (+ SCALE_OVERRIDES) → seed-objects.json
+                           per-country caps, scaleKm (+ SCALE_OVERRIDES) → seed-objects.json and pool-v2.json
+  pool-v2.json             v2 pool (194): relevance-filtered, tagged with zone + country (committed)
+  build-daily-schedule.ts  Appends planned days to daily-v2.json; never touches published days
   candidates.json          706 candidates (committed)
   candidates-filtered.csv  Raw CSV rows for those candidates (committed, for reference)
 docs/  GDD.md (game design), DESIGN.md (visual system — still authoritative), PLAN.md (original build plan)
@@ -92,9 +100,11 @@ docs/  GDD.md (game design), DESIGN.md (visual system — still authoritative), 
 2. If `localStorage["stolen-antiquities-YYYY-MM-DD"]` exists, resume it (`results` if
    completed, else `playing`/`reveal`). **The saved state embeds the seeds and fetched Met
    data**, so a resumed game never re-runs selection or re-fetches.
-3. Otherwise show the loading screen, fetch `/data/seed-objects.json` →
-   `getDailyObjects(date, seeds)` → `prefetchDailyObjects()` (all 10 Met objects up front;
-   individual failures become `metData: null`). If the seed list fails, `loadError` is set
+3. Otherwise show the loading screen and load the day's 10 seeds (`loadSeeds` in
+   `useGameState`): v2 dates look up `/data/daily-v2.json`; v1 dates run
+   `getDailyObjects(date, seed-objects.json)`. Practice ("Play again") takes a random 10
+   that aren't today's. Then `prefetchDailyObjects()` fetches all 10 Met objects up front
+   (individual failures become `metData: null`). If the seed list fails, `loadError` is set
    and `App` shows an error screen with "Try again".
 4. Per round: the round's `startedAt` is set when it begins. A map tap calls `placePin`,
    which saves `pendingGuess`. Confirm → `submitGuess` → `resolveRound()` scores it →
@@ -107,11 +117,14 @@ docs/  GDD.md (game design), DESIGN.md (visual system — still authoritative), 
 ### Invariants: read before changing these
 
 - **Daily determinism.** All players must get the same 10 objects for a given UTC date.
-  `getDailyObjects` output depends on *both* the algorithm *and the exact contents/order of
-  `seed-objects.json`*. Changing either changes everyone's game for every date, including
-  today's (players mid-game are safe because state embeds seeds, but two players on the same
-  day could see different sets across a deploy). Any change to selection or the seed list
-  should be **versioned with a cutover date** (keep the old path for dates before it).
+  - **v2 (dates ≥ `SELECTION_V2_START`, 2026-12-15):** the day is whatever
+    `public/data/daily-v2.json` says. **Never edit or re-plan a day that's in that file**;
+    it may already be published. Extend it with `npm run schedule` (the builder only
+    appends). The pool (`scripts/pool-v2.json`) can change freely: changes only affect
+    newly planned days. A unit test fails when fewer than 30 days remain, as a reminder.
+  - **v1 (earlier dates):** `getDailyObjects` depends on the algorithm *and* the exact
+    contents/order of `seed-objects.json`, so both are frozen. The pipeline must keep
+    writing that file byte-for-byte; the golden test in `daily-selection.test.ts` pins it.
 - **"Today" is UTC** (`getTodayDateString` uses `toISOString`). Rollover is midnight UTC.
   The day number (`#N` in share text) counts from `EPOCH` in `scoring.ts` (2026-03-01).
 - **localStorage schema.** Keys: `stolen-antiquities-<date>` (full `GameState`) and
@@ -121,7 +134,7 @@ docs/  GDD.md (game design), DESIGN.md (visual system — still authoritative), 
   `useGameState`, which checks `practiceModeRef`. Never call `saveGameState` directly.
 - **Scoring rules are chosen by game date** (`scoringVersionFor(state.date)`), never by
   deploy, so everyone playing the same day is scored the same way. v2 starts at
-  `SCORING_V2_START` (2026-11-01). Changing the curve again means adding a v3 with its own
+  `SCORING_V2_START`, which is `SELECTION_V2_START` (2026-12-15): both launch together. Changing the curve again means adding a v3 with its own
   start date and keeping v1/v2 intact.
 - **Answers are public** (they're in the static JSON). Accepted for v1; it matters only if
   leaderboards are added.
@@ -131,7 +144,7 @@ docs/  GDD.md (game design), DESIGN.md (visual system — still authoritative), 
 Entry point: `scoreGuess(distanceKm, hintsUsed, seed, version)`, called from
 `resolveRound()`. `scoringZones(seed, version)` gives the radii drawn at the reveal.
 
-- **v2 (game dates ≥ 2026-11-01): region-scaled.** Each seed has `scaleKm` (700–2200),
+- **v2 (game dates ≥ 2026-12-15): region-scaled.** Each seed has `scaleKm` (700–2200),
   which is tight where countries are packed together (Europe) and loose where they're
   sparse (East Asia, the Americas, Oceania). With `x = distance / scaleKm`: full points for
   x ≤ 0.25, then `1000·(1 − (x−0.25)/2.75)³`, zero at x ≥ 3. Medals: `curator` x ≤ 0.25,
@@ -216,22 +229,26 @@ pin, and the attribution covering the reveal card. `e2e/game.e2e.ts` guards all 
 
 Still open:
 - A Met failure is saved as `metData: null` for the whole day, with no retry.
-- Practice ("Play again") replays the **same** 10 objects as the daily game.
 - Android's back button leaves the site mid-game (progress is saved, so Begin resumes).
 - Verified in Chromium device emulation only; still needs a pass on real iOS Safari and
   Android Chrome.
 
-Data and pipeline:
-- `isGameplayRelevant()` in `geocode-and-finalize.ts` is **defined but never called**, so
-  the seed list still contains American Wing (18), Libraries (31) and European
-  musical-instrument objects. That's why London (16), Paris (15) and Nuremberg (8) are
-  among the most common answers.
-- The pool is ~45% Europe and has only ~13 sub-Saharan Africa objects. 16 objects share the
-  exact Thebes/Luxor coordinate and 16 share central London.
-- `difficulty` is never `hard` (country-level coords are never used) and is unused at
-  runtime.
-- Re-running `geocode-and-finalize.ts` reproduces the committed seed file byte-for-byte.
-  Keep it that way: the pipeline should be the only writer of `seed-objects.json`.
+Fixed by daily selection v2 (from 2026-12-15): repeats on consecutive days, Europe-heavy
+days, several answers at one spot on the same day, and practice replaying today's set.
+The v2 pool also applies `isGameplayRelevant()` (no Libraries, American Wing furniture or
+European instruments).
+
+Data and pipeline, still open:
+- The v2 pool is thin outside Europe and the Middle East: 9 East/Southeast Asian and 8
+  Oceanian objects. `curate-seed-list.ts` requires the Met `Country` field, which most
+  Asian Art records leave empty, so growing the pool means geocoding from `Culture` too
+  (needs `MetObjects.csv`). See `docs/ROADMAP.md`, Phase 4.
+- 16 objects share the exact Thebes/Luxor coordinate (v2's 250 km same-day spacing keeps
+  them on different days).
+- `difficulty` is never `hard` (country-level coords are never used); v2 only uses it to
+  pick an easy opener.
+- Re-running `geocode-and-finalize.ts` reproduces `seed-objects.json` byte-for-byte. Keep
+  it that way.
 
 
 ### Docs drift (GDD vs code)
@@ -255,4 +272,6 @@ The GDD's scoring table (≤ 50 km perfect, 5000 km cutoff), medals (🌍 Contin
   (`--reporter=html` to browse them). Playwright + Chromium is preinstalled in cloud sessions;
   `@playwright/test` is pinned to the same version (1.63.0). External hosts (Met API, Stadia, OSM) may be blocked by the sandbox
   network policy, so stub them with `context.route()` when testing there.
-- Never hand-edit `seed-objects.json`; change the pipeline and regenerate.
+- Never hand-edit `seed-objects.json` or `pool-v2.json`; change the pipeline and
+  regenerate. Never hand-edit a published day in `daily-v2.json`. Swapping an object in a
+  *future* day by hand before launch is fine, as long as the tests still pass.

@@ -131,8 +131,8 @@ Remaining:
 wrong country). In China, India or the Pacific, a 900 km miss is a decent guess but scored
 ~408.
 
-Done (game dates from `SCORING_V2_START`, **2026-11-01**; earlier dates keep v1, so all
-players on one day share the same rules):
+Done (game dates from `SCORING_V2_START`, **2026-12-15**, launching with selection v2;
+earlier dates keep v1, so all players on one day share the same rules):
 - [x] **Per-object scale `scaleKm`**, computed in the seed pipeline by
       `src/lib/region-scale.ts`: `clamp(round50(1.7 × mean distance to the 5 nearest other
       UN-member country centres), 700, 2200)`. The nearest centre is skipped as "probably
@@ -174,50 +174,64 @@ Remaining / ideas:
       `acceptCountries: [...]` per seed.
 - [ ] Hints: consider a percentage penalty (−15% per hint) instead of a flat −75, so
       hints cost the same relative amount everywhere.
-- [ ] Release note: "new scoring from #245", so day-over-day comparisons aren't confusing
+- [ ] Release note: "new scoring and new daily picks from #289", so day-over-day
+      comparisons aren't confusing
       (history stores plain numbers, so nothing breaks).
 
 ## Phase 4: Daily selection v2 and seed list v2
 
-**Problems today**
-- `getDailyObjects` reshuffles the whole pool every day. Objects can repeat on consecutive
-  days, and nothing balances geography: with ~45% of the pool in Europe, many days are
-  Euro-heavy, and some have several answers at the exact same coordinate (16 objects sit
-  on Thebes and 16 on central London).
-- The pool is small (283, so a repeat is guaranteed within a month) and skewed, because
-  `isGameplayRelevant()` was never wired in.
+**Problems (v1).** `getDailyObjects` reshuffled the whole pool every day. Over the next
+year of dates, measured: an object could come back the next day; some days were 9/10
+European or covered only 2 world regions; and on **299 of 382 days** two answers sat
+within 250 km of each other (16 objects share one Thebes coordinate, 16 central London).
 
-**Selection algorithm: "stratified decks"** (deterministic and stateless)
-1. In the pipeline, tag each seed with a **zone** (~8 macro-regions: Western Europe,
-   Mediterranean & Near East, Egypt & North Africa, Sub-Saharan Africa, South & Central
-   Asia, East Asia, SE Asia & Oceania, the Americas).
-2. For each zone, build a **seeded permutation** of its objects (`seed = hash("v2:" + zone)`)
-   and treat it as a cyclic deck.
-3. A **daily template** says how many slots each zone gets (10 slots, 8 zones: every zone
-   gets 1, and 2 zones get a second slot, rotating by day number). Day *N* deals the next
-   cards from each zone's deck, so nothing repeats until that zone's deck cycles.
-4. **Constraints with deterministic swap-forward:** at most 2 per modern country, at most 3
-   per department, no two answers within 300 km of each other. If a card violates a
-   constraint, take the next card in that deck instead.
-5. **Order the round:** easy openers, a hard closer, and alternating hemispheres where
-   possible, so consecutive rounds feel different.
-6. **Versioning:** `SELECTION_V2_START = "YYYY-MM-DD"` (a future date). Dates before it use
-   the v1 function unchanged, so archive mode (Phase 5) and shared results stay
-   reproducible. Golden-output tests pin both versions.
+**Done: a published schedule** (game dates from `SELECTION_V2_START`, **2026-12-15**;
+earlier dates keep v1 from the frozen `seed-objects.json`):
+- [x] `scripts/build-daily-schedule.ts` plans days into `public/data/daily-v2.json`
+      (date → 10 objectIDs, plus those objects). The game just looks the day up.
+      Published days are never re-planned, so the pool can change without rewriting
+      anyone's past games, and the next month can be reviewed or hand-tuned before it
+      goes live. It's 14 KB gzipped for a year. Planned through 2027-12-31; a unit test
+      fails 30 days before it runs out.
+- [x] `planDays()` (`src/lib/daily-schedule.ts`):
+  - **Zone balance**: 8 world zones (from UN subregions), each zone's share ∝
+    √(its pool size), dealt by a smooth weighted round robin.
+  - **Cooldown**: an object can't return within 14 days; least recently used first.
+  - **Same-day rules**: answers at least 250 km apart, at most 2 from one modern country.
+    These are relaxed only if a day can't otherwise be filled.
+  - **Round order**: an easy opener, then always the answer farthest from the previous.
+- [x] **Pool v2** (`scripts/pool-v2.json`, 194 objects): `isGameplayRelevant()` wired in
+      (no Libraries manuscripts, American Wing furniture or European instruments), and
+      each object tagged with zone and country.
+- [x] Practice ("Play again") takes a random 10 that aren't today's.
 
-**Seed list v2**
-- Wire in `isGameplayRelevant()`. Drop the Libraries and European instruments where the
-  "origin" is just a workshop city.
-- Widen the funnel beyond `Is Highlight`: public-domain objects with an image,
-  `Geography Type` in {Made in, From, Excavated at, Found}, and city- or region-level
-  geography. Target **800–1500** objects, with zone quotas so no zone is over ~20%.
-- Add a `zone`, `scaleKm`, `acceptCountries`, and (from Phase 1) a snapshotted metadata
-  block per object.
-- Add a small **review tool**: a local dev page listing candidates with image, metadata
-  and a mini-map, plus keep/reject/move-pin buttons, writing to `curation-overrides.json`
-  that the pipeline merges in. Hand review is what makes the answers trustworthy.
-- Jitter or de-duplicate stacked coordinates. Where the data allows, prefer
-  site-specific coordinates (Deir el-Bahri, not "Thebes") for famous sites.
+Measured over the first 382 scheduled days, v1 → v2:
+| | v1 | v2 |
+|---|---|---|
+| World zones per day (mean / min) | 5.1 / 2 | 6.8 / 5 |
+| European objects per day (mean / max) | 4.5 / 9 | 2.9 / 4 |
+| Days with two answers < 250 km apart | 299 | 0 |
+| Shortest gap before an object repeats | 1 day | 15 days |
+
+Zone shares of all slots: Middle East & North Africa 21%, Western Europe 17%, South &
+Central Asia 17%, Americas 13%, Southern & Eastern Europe 12%, sub-Saharan Africa 9%,
+East & Southeast Asia 6%, Oceania 5%.
+
+**Next: grow the pool (seed list v2).** The pool only has 9 East/Southeast Asian and 8
+Oceanian objects, so those zones hit their cooldown and get less than their target share.
+- [ ] Geocode from `Culture` as well as `Country`/`City`/`Region`. Most Asian Art records
+      have no `Country`, which is why China, Japan and Korea are nearly absent. Needs
+      `MetObjects.csv` (github.com/metmuseum/openaccess, ~300 MB, gitignored).
+- [ ] Widen beyond `Is Highlight`: public-domain objects with an image, `Geography Type`
+      in {Made in, From, Excavated at, Found}, and city- or region-level geography.
+      Target 800–1500 objects. The schedule absorbs growth: new objects simply start
+      appearing in newly planned days.
+- [ ] **Review tool**: a local page listing candidates with image, metadata and a
+      mini-map, with keep/reject/move-pin buttons writing `curation-overrides.json` for
+      the pipeline. Hand review is what makes answers trustworthy.
+- [ ] Site-specific coordinates for famous sites (Deir el-Bahri, not "Thebes").
+- [ ] Optional: snapshot Met metadata into the schedule's objects, so games don't depend
+      on the Met API at all (only its image CDN).
 
 ## Phase 5: Engagement
 
