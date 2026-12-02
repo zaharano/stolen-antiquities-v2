@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "schedule": "tsx scripts/build-daily-schedule.ts",
     "preview": "vite preview"
   },
   "dependencies": {
