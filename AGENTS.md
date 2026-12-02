@@ -27,7 +27,9 @@ there's a results screen and a shareable emoji grid.
 ## Commands
 
 ```bash
-npm ci            # install (lockfile must stay in sync; use `npm install` to update it)
+npm ci            # install (lockfile must stay in sync; use `npm install` to update it).
+                  # .npmrc sets ignore-scripts=true: dependencies' install scripts never run.
+                  # If a new dependency truly needs one, run it by hand; don't drop the setting.
 npm run dev       # Vite dev server
 npm run build     # tsc -b && vite build  → dist/
 npm run lint      # eslint (clean; keep it that way)
@@ -273,6 +275,9 @@ The GDD's scoring table (≤ 50 km perfect, 5000 km cutoff), medals (🌍 Contin
   (`--reporter=html` to browse them). Playwright + Chromium is preinstalled in cloud sessions;
   `@playwright/test` is pinned to the same version (1.63.0). External hosts (Met API, Stadia, OSM) may be blocked by the sandbox
   network policy, so stub them with `context.route()` when testing there.
+- Security: `npm audit` was clean as of Dec 2026 (and `npm audit --omit=dev`, what ships
+  to players, has never had findings). Check it when touching dependencies; prefer
+  in-range updates, and keep `@playwright/test` pinned to the preinstalled 1.63.0.
 - Never hand-edit `seed-objects.json` or `pool-v2.json`; change the pipeline and
   regenerate. Never hand-edit a published day in `daily-v2.json`. Swapping an object in a
   *future* day by hand before launch is fine, as long as the tests still pass.
