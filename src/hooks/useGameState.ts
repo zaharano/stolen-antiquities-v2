@@ -1,6 +1,12 @@
 import { useState, useCallback, useRef } from "react"
 import type { GameState, GameRound, SeedObject } from "../types"
-import { getDailyObjects } from "../lib/daily-selection"
+import {
+  getDailyObjects,
+  getPracticeObjects,
+  getScheduledObjects,
+  selectionVersionFor,
+  type DailySchedule,
+} from "../lib/daily-selection"
 import { prefetchDailyObjects } from "../lib/met-api"
 import { resolveRound } from "../lib/round"
 import { scoringVersionFor } from "../lib/scoring"
@@ -24,6 +30,31 @@ export interface UseGameStateReturn {
   nextRound: () => void
   goToResults: () => void
   resetToSplash: () => void
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`${url} request failed: ${response.status}`)
+  return response.json()
+}
+
+/** The day's 10 objects (or a random practice set), using the selection
+ *  version for `date`: v1 computes them, v2 reads the published schedule. */
+async function loadSeeds(date: string, practice: boolean): Promise<SeedObject[]> {
+  if (selectionVersionFor(date) === 1) {
+    const seedList = await fetchJson<SeedObject[]>("/data/seed-objects.json")
+    const daily = getDailyObjects(date, seedList)
+    return practice ? getPracticeObjects(seedList, daily) : daily
+  }
+  const schedule = await fetchJson<DailySchedule>("/data/daily-v2.json")
+  const pool = Object.values(schedule.objects)
+  let daily = getScheduledObjects(date, schedule)
+  if (!daily) {
+    // Only if the schedule has run out; extend it well before this happens
+    console.warn(`daily-v2.json has no day ${date}; extend it with scripts/build-daily-schedule.ts`)
+    daily = getDailyObjects(date, pool)
+  }
+  return practice ? getPracticeObjects(pool, daily) : daily
 }
 
 function withCurrentRound(state: GameState, update: (round: GameRound) => GameRound): GameState {
@@ -94,15 +125,8 @@ export function useGameState(): UseGameStateReturn {
     let dailySeeds: SeedObject[]
     let metObjects: Awaited<ReturnType<typeof prefetchDailyObjects>>
     try {
-      // Fetch seed list
-      const response = await fetch("/data/seed-objects.json")
-      if (!response.ok) {
-        throw new Error(`Seed list request failed: ${response.status}`)
-      }
-      const seedList: SeedObject[] = await response.json()
-
-      // Get today's 10 objects
-      dailySeeds = getDailyObjects(dateString, seedList)
+      // Today's 10 objects (practice: a random 10 that aren't today's)
+      dailySeeds = await loadSeeds(dateString, isPractice)
 
       // Prefetch all Met objects in parallel (individual failures become null)
       metObjects = await prefetchDailyObjects(dailySeeds)

@@ -1,4 +1,5 @@
 import type { Medal, SeedObject } from "../types"
+import { SELECTION_V2_START } from "./daily-selection"
 
 const EARTH_RADIUS_KM = 6371
 
@@ -67,8 +68,8 @@ export function getMedal(
 
 export type ScoringVersion = 1 | 2
 
-/** First UTC game date scored with v2. */
-export const SCORING_V2_START = "2026-11-01"
+/** First UTC game date scored with v2. Launches with daily selection v2. */
+export const SCORING_V2_START = SELECTION_V2_START
 
 export function scoringVersionFor(date: string): ScoringVersion {
   return date >= SCORING_V2_START ? 2 : 1

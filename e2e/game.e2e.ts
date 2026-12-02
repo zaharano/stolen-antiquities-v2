@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { expect, test } from "@playwright/test"
 import {
   completedGame,
@@ -189,8 +190,8 @@ test("a failed load shows an error with a working retry", async ({ page, context
 })
 
 test("v2 scoring: the reveal shows this object's full-points zone", async ({ page }) => {
-  // A game date after SCORING_V2_START
-  await page.clock.install({ time: new Date("2026-11-05T12:00:00Z") })
+  // A game date after SCORING_V2_START (and on the published schedule)
+  await page.clock.install({ time: new Date("2027-01-05T12:00:00Z") })
   await startGame(page)
   const box = (await page.locator("main").boundingBox())!
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
@@ -205,8 +206,11 @@ test("v2 scoring: the reveal shows this object's full-points zone", async ({ pag
   await expect(page.locator("path.scoring-zone-close")).toHaveCount(1)
 
   // The text matches the object's scale from the seed list
-  const seed = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).rounds[0].seed, "stolen-antiquities-2026-11-05")
+  const seed = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).rounds[0].seed, "stolen-antiquities-2027-01-05")
   expect(seed.scaleKm).toBeGreaterThanOrEqual(700)
+  // ...and the day's objects come from the published v2 schedule, in order
+  const schedule = JSON.parse(readFileSync("public/data/daily-v2.json", "utf-8"))
+  expect(seed.objectID).toBe(schedule.days["2027-01-05"][0])
   if (await zoneText.isVisible()) {
     await expect(zoneText).toHaveText(`Full points within ${Math.round(seed.scaleKm / 4 / 5) * 5} km for this object`)
   }
