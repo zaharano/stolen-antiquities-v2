@@ -170,8 +170,9 @@ Both maps render `<BaseTileLayer />`, configured in `src/lib/map-tiles.ts`.
 
 - **Primary: Stadia Maps**, style from `VITE_MAP_STYLE` (`alidade_smooth` by default; also
   `stamen_toner_lite`, `stamen_watercolor`). Free for non-commercial use (this game is
-  non-commercial). Browsers authenticate by **domain**: `stolen-antiquities.com` must be
-  registered under "Manage Properties" in the Stadia dashboard. localhost needs no setup.
+  non-commercial). Browsers authenticate by **domain**: `stolen-antiquities.com` is
+  registered under "Manage Properties" in the Stadia dashboard; any other domain (a preview
+  deploy, a new subdomain) needs adding there too. localhost needs no setup.
   `VITE_STADIA_API_KEY` exists for hosts where domain auth can't work, but it ships in the
   bundle. See `.env.example`.
 - **Fallback: OpenStreetMap** standard tiles. Used automatically after 4 tile errors with

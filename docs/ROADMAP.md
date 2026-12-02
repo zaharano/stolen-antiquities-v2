@@ -43,9 +43,9 @@ Done:
 - [x] Automatic OSM fallback after repeated tile errors.
 - [x] Met requests time out (8 s).
 
-**Owner action:** register `stolen-antiquities.com` in the Stadia dashboard
-("Manage Properties" → Authentication Configuration). Until then, production gets 401s and
-runs on the OSM fallback.
+- [x] `stolen-antiquities.com` is registered in the Stadia dashboard ("Manage Properties" →
+      Authentication Configuration). A new domain or subdomain needs the same, or its tiles
+      get 401s and the map runs on the OSM fallback.
 
 Remaining:
 - [ ] Try `stamen_toner_lite` and `stamen_watercolor` on the real site and pick a favourite.
