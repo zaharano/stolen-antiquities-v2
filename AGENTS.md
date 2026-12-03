@@ -94,6 +94,7 @@ scripts/
   candidates.json          706 candidates (committed)
   candidates-filtered.csv  Raw CSV rows for those candidates (committed, for reference)
 docs/  GDD.md (game design), DESIGN.md (visual system — still authoritative), PLAN.md (original build plan)
+  primers/grow-the-pool.md  Handoff for growing the v2 pool from MetObjects.csv (local-only work)
 ```
 
 ### Runtime flow
@@ -245,7 +246,7 @@ Data and pipeline, still open:
 - The v2 pool is thin outside Europe and the Middle East: 9 East/Southeast Asian and 8
   Oceanian objects. `curate-seed-list.ts` requires the Met `Country` field, which most
   Asian Art records leave empty, so growing the pool means geocoding from `Culture` too
-  (needs `MetObjects.csv`). See `docs/ROADMAP.md`, Phase 4.
+  (needs `MetObjects.csv`). Follow `docs/primers/grow-the-pool.md`.
 - 16 objects share the exact Thebes/Luxor coordinate (v2's 250 km same-day spacing keeps
   them on different days).
 - `difficulty` is never `hard` (country-level coords are never used); v2 only uses it to

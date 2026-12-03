@@ -217,7 +217,8 @@ Zone shares of all slots: Middle East & North Africa 21%, Western Europe 17%, So
 Central Asia 17%, Americas 13%, Southern & Eastern Europe 12%, sub-Saharan Africa 9%,
 East & Southeast Asia 6%, Oceania 5%.
 
-**Next: grow the pool (seed list v2).** The pool only has 9 East/Southeast Asian and 8
+**Next: grow the pool (seed list v2).** Step-by-step handoff, to run locally:
+[`docs/primers/grow-the-pool.md`](primers/grow-the-pool.md). The pool only has 9 East/Southeast Asian and 8
 Oceanian objects, so those zones hit their cooldown and get less than their target share.
 - [ ] Geocode from `Culture` as well as `Country`/`City`/`Region`. Most Asian Art records
       have no `Country`, which is why China, Japan and Korea are nearly absent. Needs
