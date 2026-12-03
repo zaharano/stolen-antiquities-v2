@@ -10,6 +10,11 @@
 import { readFileSync, writeFileSync, mkdirSync } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+// Country centres (ODbL, github.com/mledoze/countries). Only used here to
+// derive each seed's scaleKm; the dataset itself is not shipped.
+import countries from "world-countries";
+import { regionScaleKm } from "../src/lib/region-scale";
+import { zoneFor, type Zone } from "../src/lib/zones";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "..");
@@ -32,7 +37,30 @@ interface SeedObject {
   lng: number;
   difficulty: "easy" | "medium" | "hard";
   notes: string;
+  scaleKm?: number;
 }
+
+/** Pool v2 entry: also tagged for balancing the daily schedule */
+interface PoolObject extends SeedObject {
+  scaleKm: number;
+  zone: Zone;
+  /** Normalised modern country from the Met record, e.g. "egypt" */
+  country: string;
+}
+
+// Hand-tuned scoring scales (km) for objects where the neighbour-density
+// heuristic in src/lib/region-scale.ts gets it wrong. Keyed by objectID.
+const SCALE_OVERRIDES: Record<number, number> = {};
+
+const UN_MEMBERS = countries.filter((c) => c.unMember);
+const COUNTRY_CENTROIDS = UN_MEMBERS.map((c) => [c.latlng[0], c.latlng[1]] as const);
+const COUNTRY_CENTRES = UN_MEMBERS.map((c) => ({
+  lat: c.latlng[0],
+  lng: c.latlng[1],
+  subregion: c.subregion,
+}));
+
+const POOL_V2_PATH = path.join(__dirname, "pool-v2.json");
 
 // ---------------------------------------------------------------------------
 // LOOKUP MAPS
@@ -566,6 +594,7 @@ function lookupRegion(region: string): [number, number] | null {
 }
 
 /** Try country lookup */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- not wired in yet; seed list v2 (docs/ROADMAP.md, Phase 4)
 function lookupCountry(country: string): [number, number] | null {
   if (!country) return null;
   const key = normalizeStr(country);
@@ -579,6 +608,11 @@ function lookupCountry(country: string): [number, number] | null {
   const orFirst = key.split(" or ")[0].trim();
   if (orFirst !== key && COUNTRY_COORDS[orFirst]) return COUNTRY_COORDS[orFirst];
   return null;
+}
+
+/** "probably Egypt|Egypt" → "egypt"; "present-day Pakistan" → "pakistan" */
+function primaryCountry(country: string): string {
+  return stripQualifiers(country.split("|")[0]).replace(/\s*\(.*?\)\s*/g, "").trim() || "unknown";
 }
 
 // ---------------------------------------------------------------------------
@@ -608,6 +642,7 @@ function assignDifficulty(
 // CONTINENT DETECTION for summary
 // ---------------------------------------------------------------------------
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- not wired in yet; seed list v2 (docs/ROADMAP.md, Phase 4)
 function getContinent(country: string): string {
   const key = normalizeStr(country);
   if (CONTINENT_MAP[key]) return CONTINENT_MAP[key];
@@ -830,35 +865,68 @@ async function main(): Promise<void> {
 
   const candidateMap2 = new Map(candidates.map((c) => [c.objectID, c]));
 
-  // Sort: city-level coords first (more precise = better gameplay)
-  const difficultyOrder = { easy: 0, medium: 1, hard: 2 };
-  const sortedByDifficulty = [...deduped].sort(
-    (a, b) => difficultyOrder[a.difficulty] - difficultyOrder[b.difficulty]
-  );
+  function applyCountryCaps(objects: SeedObject[]): SeedObject[] {
+    // Sort: city-level coords first (more precise = better gameplay)
+    const difficultyOrder = { easy: 0, medium: 1, hard: 2 };
+    const sortedByDifficulty = [...objects].sort(
+      (a, b) => difficultyOrder[a.difficulty] - difficultyOrder[b.difficulty]
+    );
 
-  // Bucket by normalized first-pipe country value
-  const countryBuckets: Record<string, SeedObject[]> = {};
-  for (const obj of sortedByDifficulty) {
-    const cand = candidateMap2.get(obj.objectID);
-    const country = cand
-      ? normalizeStr(cand.country.split("|")[0].trim())
-      : "unknown";
-    if (!countryBuckets[country]) countryBuckets[country] = [];
-    countryBuckets[country].push(obj);
+    // Bucket by normalized first-pipe country value
+    const countryBuckets: Record<string, SeedObject[]> = {};
+    for (const obj of sortedByDifficulty) {
+      const cand = candidateMap2.get(obj.objectID);
+      const country = cand
+        ? normalizeStr(cand.country.split("|")[0].trim())
+        : "unknown";
+      if (!countryBuckets[country]) countryBuckets[country] = [];
+      countryBuckets[country].push(obj);
+    }
+
+    const balanced: SeedObject[] = [];
+    for (const [country, objs] of Object.entries(countryBuckets)) {
+      const cap = COUNTRY_CAPS[country] ?? Infinity;
+      balanced.push(...objs.slice(0, cap));
+    }
+
+    // Sort by objectID so the list isn't country-clustered
+    balanced.sort((a, b) => a.objectID - b.objectID);
+    return balanced;
   }
 
-  const balanced: SeedObject[] = [];
-  for (const [country, objs] of Object.entries(countryBuckets)) {
-    const cap = COUNTRY_CAPS[country] ?? Infinity;
-    balanced.push(...objs.slice(0, cap));
-  }
+  // v1 list. FROZEN: daily selection v1 depends on its exact contents and
+  // order, so its filters must not change (v1 dates must stay reproducible).
+  const balanced = applyCountryCaps(deduped);
 
-  // Sort by objectID so the list isn't country-clustered
-  balanced.sort((a, b) => a.objectID - b.objectID);
-
-  const finalList = balanced;
+  // Scoring v2 scale per object (see src/lib/scoring.ts)
+  const finalList = balanced.map((obj) => ({
+    ...obj,
+    scaleKm: SCALE_OVERRIDES[obj.objectID] ?? regionScaleKm(obj.lat, obj.lng, COUNTRY_CENTROIDS),
+  }));
 
   writeFileSync(outputPath, JSON.stringify(finalList, null, 2), "utf-8");
+
+  // -------------------------------------------------------------------------
+  // POOL V2: the objects daily selection v2 schedules from
+  // (scripts/build-daily-schedule.ts). Free to change: the schedule freezes
+  // every day it has already published, so pool edits only affect new days.
+  // -------------------------------------------------------------------------
+  const poolV2: PoolObject[] = applyCountryCaps(
+    deduped.filter((obj) => isGameplayRelevant(candidateMap2.get(obj.objectID)!))
+  ).map((obj) => ({
+    ...obj,
+    scaleKm: SCALE_OVERRIDES[obj.objectID] ?? regionScaleKm(obj.lat, obj.lng, COUNTRY_CENTROIDS),
+    zone: zoneFor(obj.lat, obj.lng, COUNTRY_CENTRES),
+    country: primaryCountry(candidateMap2.get(obj.objectID)!.country),
+  }));
+  writeFileSync(POOL_V2_PATH, JSON.stringify(poolV2, null, 2) + "\n", "utf-8");
+
+  const zoneCounts: Record<string, number> = {};
+  for (const obj of poolV2) zoneCounts[obj.zone] = (zoneCounts[obj.zone] ?? 0) + 1;
+  console.log(`\nPool v2: ${poolV2.length} objects → ${POOL_V2_PATH}`);
+  for (const [zone, n] of Object.entries(zoneCounts).sort((a, b) => b[1] - a[1])) {
+    console.log(`  ${n.toString().padStart(3)}  ${zone}`);
+  }
 
   // -------------------------------------------------------------------------
   // REPORTING
@@ -879,6 +947,12 @@ async function main(): Promise<void> {
   console.log(`  easy:   ${diffCounts.easy} (${pct(diffCounts.easy, finalList.length)}%)`);
   console.log(`  medium: ${diffCounts.medium} (${pct(diffCounts.medium, finalList.length)}%)`);
   console.log(`  hard:   ${diffCounts.hard} (${pct(diffCounts.hard, finalList.length)}%)`);
+
+  // Scoring scale breakdown
+  const scales = finalList.map((o) => o.scaleKm).sort((a, b) => a - b);
+  console.log(
+    `\nScoring scale (km): min ${scales[0]}, median ${scales[Math.floor(scales.length / 2)]}, max ${scales[scales.length - 1]}`
+  );
 
   // Per-country breakdown
   const countryCounts: Record<string, number> = {};

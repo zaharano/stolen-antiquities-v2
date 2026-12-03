@@ -1,20 +1,15 @@
 import { useEffect, useRef, useState } from "react"
 import {
   MapContainer,
-  TileLayer,
   Marker,
   Polyline,
   useMap,
 } from "react-leaflet"
 import L from "leaflet"
+import { BaseTileLayer } from "./BaseTileLayer"
 import type { GameState, GameRound } from "../types"
 import { generateShareText, MEDAL_EMOJIS } from "../lib/share"
 import { getDayNumber } from "../lib/scoring"
-
-// Fix Leaflet default icon issue with Vite
-delete (L.Icon.Default.prototype as unknown as Record<string, unknown>)
-  ._getIconUrl
-L.Icon.Default.mergeOptions({ iconRetinaUrl: "", iconUrl: "", shadowUrl: "" })
 
 function makeNumberedIcon(n: number, fill: string, textColor: string) {
   return L.divIcon({
@@ -49,6 +44,24 @@ function BoundsFitter({ positions }: { positions: [number, number][] }) {
     fitted.current = true
   }, [map, positions])
 
+  return null
+}
+
+// ─── Map: touch gate ───────────────────────────────────────────────────────
+
+// On touch screens a one-finger drag on the map would pan it instead of
+// scrolling the page, trapping the player. The map starts locked there and a
+// tap unlocks it.
+const isCoarsePointer =
+  typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches
+
+function TouchUnlock({ unlocked }: { unlocked: boolean }) {
+  const map = useMap()
+  useEffect(() => {
+    if (!unlocked) return
+    map.dragging.enable()
+    map.touchZoom.enable()
+  }, [map, unlocked])
   return null
 }
 
@@ -203,6 +216,8 @@ function RoundCard({ round }: { round: GameRound }) {
 // ─── Overview map ──────────────────────────────────────────────────────────
 
 function OverviewMap({ rounds }: { rounds: GameRound[] }) {
+  const [unlocked, setUnlocked] = useState(!isCoarsePointer)
+
   // Collect all positions for bounds fitting
   const allPositions: [number, number][] = []
   rounds.forEach((r) => {
@@ -211,28 +226,44 @@ function OverviewMap({ rounds }: { rounds: GameRound[] }) {
   })
 
   return (
-    <MapContainer
-      center={[20, 0]}
-      zoom={2}
-      className="w-full rounded border border-sepia"
-      style={{ height: "300px" }}
-      scrollWheelZoom={false}
-      attributionControl={true}
-      zoomControl={true}
-    >
-      <TileLayer
-        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        subdomains="abcd"
-        maxZoom={19}
-      />
+    <div className="relative">
+      <MapContainer
+        center={[20, 0]}
+        zoom={2}
+        zoomSnap={0.25}
+        className="w-full rounded border border-sepia"
+        style={{ height: "300px" }}
+        scrollWheelZoom={false}
+        dragging={unlocked}
+        touchZoom={unlocked}
+        attributionControl={true}
+        zoomControl={true}
+      >
+        <TouchUnlock unlocked={unlocked} />
+        <BaseTileLayer />
 
-      <BoundsFitter positions={allPositions} />
+        <BoundsFitter positions={allPositions} />
 
-      {rounds.map((round, i) => (
-        <MapMarkersForRound key={i} round={round} roundNumber={i + 1} />
-      ))}
-    </MapContainer>
+        {rounds.map((round, i) => (
+          <MapMarkersForRound key={i} round={round} roundNumber={i + 1} />
+        ))}
+      </MapContainer>
+      {!unlocked && (
+        <button
+          type="button"
+          onClick={() => setUnlocked(true)}
+          className="absolute inset-0 z-[500] flex items-end justify-center pb-4 rounded"
+          aria-label="Explore the map"
+        >
+          <span
+            className="bg-ink/75 text-cream text-sm px-3 py-1.5 rounded"
+            style={{ fontFamily: "'Source Serif 4', serif" }}
+          >
+            Tap to explore the map
+          </span>
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -278,7 +309,8 @@ function MapMarkersForRound({ round, roundNumber }: { round: GameRound; roundNum
 // ─── Main ResultsScreen ────────────────────────────────────────────────────
 
 export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
-  const [copied, setCopied] = useState(false)
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle")
+  const shareTextRef = useRef<HTMLPreElement>(null)
   const timeLeft = useCountdown()
 
   const totalScore = gameState.rounds.reduce(
@@ -309,16 +341,35 @@ export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
   )
 
   const shareText = generateShareText(gameState)
+  // Phones get the native share sheet; desktops copy to the clipboard
+  const canNativeShare = isCoarsePointer && typeof navigator.share === "function"
 
   async function handleShare() {
+    if (canNativeShare) {
+      try {
+        await navigator.share({ text: shareText })
+        return
+      } catch (err) {
+        // Dismissing the share sheet isn't an error; anything else falls back to copying
+        if (err instanceof DOMException && err.name === "AbortError") return
+      }
+    }
     try {
       await navigator.clipboard.writeText(shareText)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      setCopyStatus("copied")
+      setTimeout(() => setCopyStatus("idle"), 2000)
     } catch {
-      // Fallback: select text in the pre block
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
+      // Clipboard API unavailable or denied: select the preview text so the
+      // player can copy it manually, and say so instead of claiming success
+      const pre = shareTextRef.current
+      const selection = window.getSelection()
+      if (pre && selection) {
+        const range = document.createRange()
+        range.selectNodeContents(pre)
+        selection.removeAllRanges()
+        selection.addRange(range)
+      }
+      setCopyStatus("failed")
     }
   }
 
@@ -327,7 +378,10 @@ export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
   return (
     <div className="min-h-dvh bg-cream flex flex-col">
       {/* ── Header ── */}
-      <div className="border-b border-sepia bg-parchment px-4 py-5">
+      <div
+        className="border-b border-sepia bg-parchment px-4 py-5"
+        style={{ paddingTop: "max(1.25rem, env(safe-area-inset-top))" }}
+      >
         <div className="max-w-2xl mx-auto">
           {/* Title row */}
           <div className="flex items-baseline justify-between gap-2 flex-wrap">
@@ -429,9 +483,7 @@ export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
             >
               Map Overview
             </h3>
-            <div className="md:h-96">
-              <OverviewMap rounds={gameState.rounds} />
-            </div>
+            <OverviewMap rounds={gameState.rounds} />
             <p
               className="text-xs text-sepia-dark mt-2"
               style={{ fontFamily: "'Source Serif 4', serif" }}
@@ -465,11 +517,11 @@ export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
                   (e.currentTarget.style.backgroundColor = "#E63B2E")
                 }
               >
-                Copy to Clipboard
+                {canNativeShare ? "Share Results" : "Copy to Clipboard"}
               </button>
 
               {/* "Copied!" toast */}
-              {copied && (
+              {copyStatus === "copied" && (
                 <div
                   className="absolute inset-0 flex items-center justify-center rounded pointer-events-none"
                   style={{
@@ -487,8 +539,19 @@ export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
               )}
             </div>
 
+            {copyStatus === "failed" && (
+              <p
+                className="mt-2 text-sm text-ink-light"
+                style={{ fontFamily: "'Source Serif 4', serif" }}
+                role="status"
+              >
+                Couldn't copy automatically. The text below is selected, so copy it from there.
+              </p>
+            )}
+
             {/* Share text preview */}
             <pre
+              ref={shareTextRef}
               className="mt-3 p-4 rounded border border-sepia bg-parchment text-ink text-sm leading-relaxed overflow-x-auto"
               style={{
                 fontFamily: "'JetBrains Mono', monospace",
@@ -501,7 +564,10 @@ export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
           </section>
 
           {/* Footer */}
-          <section className="pb-8 text-center">
+          <section
+            className="text-center"
+            style={{ paddingBottom: "max(2rem, env(safe-area-inset-bottom))" }}
+          >
             <div
               className="inline-block border border-sepia rounded px-6 py-4 bg-parchment"
               style={{
@@ -531,7 +597,7 @@ export function ResultsScreen({ gameState, onPlayAgain }: ResultsScreenProps) {
             <div className="mt-6">
               <button
                 onClick={onPlayAgain}
-                className="text-ink-light text-sm underline underline-offset-2 hover:text-ink transition-colors"
+                className="min-h-11 px-4 text-ink-light text-sm underline underline-offset-2 hover:text-ink transition-colors"
                 style={{ fontFamily: "'Source Serif 4', serif" }}
               >
                 Back to start
