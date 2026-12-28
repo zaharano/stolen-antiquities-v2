@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react"
 import type { GameRound } from "../types"
+import type { ScoringZones } from "../lib/scoring"
 import { MEDAL_EMOJIS } from "../lib/share"
 
 interface RevealOverlayProps {
@@ -10,6 +11,8 @@ interface RevealOverlayProps {
   pendingPin: [number, number] | null
   /** Phase: playing (pre-confirm) or reveal (post-confirm) */
   phase: "playing" | "reveal"
+  /** Scoring radii for this object, explained on the reveal card */
+  zones: ScoringZones
   onConfirm: () => void
   onNext: () => void
 }
@@ -22,7 +25,7 @@ function formatDistance(km: number | null): string {
 }
 
 const MEDAL_LABELS: Record<string, string> = {
-  curator: "Perfect",
+  curator: "Curator",
   close: "Close",
   distant: "Distant",
   lost: "Lost",
@@ -35,10 +38,7 @@ function useCountUp(target: number, duration: number, active: boolean): number {
   const startRef = useRef<number | null>(null)
 
   useEffect(() => {
-    if (!active) {
-      setDisplayed(0)
-      return
-    }
+    if (!active) return
     startRef.current = null
 
     function step(timestamp: number) {
@@ -59,7 +59,7 @@ function useCountUp(target: number, duration: number, active: boolean): number {
     }
   }, [target, duration, active])
 
-  return displayed
+  return active ? displayed : 0
 }
 
 export function RevealOverlay({
@@ -68,6 +68,7 @@ export function RevealOverlay({
   totalRounds,
   pendingPin,
   phase,
+  zones,
   onConfirm,
   onNext,
 }: RevealOverlayProps) {
@@ -76,21 +77,17 @@ export function RevealOverlay({
 
   const isReveal = phase === "reveal"
 
-  // Delay "next" button appearance after reveal; trigger stats/animation
+  // Delay "next" button appearance after reveal; trigger stats/animation.
+  // The parent keys this component by round and phase, so both flags start
+  // false on every reveal.
   useEffect(() => {
-    if (isReveal) {
-      setNextVisible(false)
-      setStatsVisible(false)
-      // Small delay so the panel renders first, then animate in stats
-      const tStats = setTimeout(() => setStatsVisible(true), 80)
-      const tNext = setTimeout(() => setNextVisible(true), 1200)
-      return () => {
-        clearTimeout(tStats)
-        clearTimeout(tNext)
-      }
-    } else {
-      setNextVisible(false)
-      setStatsVisible(false)
+    if (!isReveal) return
+    // Small delay so the panel renders first, then animate in stats
+    const tStats = setTimeout(() => setStatsVisible(true), 80)
+    const tNext = setTimeout(() => setNextVisible(true), 1200)
+    return () => {
+      clearTimeout(tStats)
+      clearTimeout(tNext)
     }
   }, [isReveal])
 
@@ -104,10 +101,10 @@ export function RevealOverlay({
     if (!pendingPin) return null
 
     return (
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1000] pointer-events-auto">
+      <div className="absolute inset-x-0 bottom-9 z-[500] flex justify-center px-4 pointer-events-none">
         <button
           onClick={onConfirm}
-          className="px-8 py-3 bg-ink text-cream rounded shadow-lg text-sm tracking-wide transition-transform hover:-translate-y-px hover:shadow-xl active:translate-y-0"
+          className="pointer-events-auto min-h-12 px-10 py-3 bg-ink text-cream rounded shadow-lg text-base tracking-wide transition-transform hover:-translate-y-px hover:shadow-xl active:translate-y-0"
           style={{ fontFamily: "'Source Serif 4', serif" }}
         >
           Confirm Placement
@@ -119,9 +116,10 @@ export function RevealOverlay({
   // Reveal phase
   return (
     <div
-      className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1000] pointer-events-auto w-[min(360px,calc(100vw-2rem))] animate-[fadeIn_200ms_ease-out]"
+      data-reveal-card
+      className="absolute inset-x-3 bottom-9 z-[500] sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 sm:w-[360px] animate-[fadeIn_200ms_ease-out]"
     >
-      <div className="bg-parchment border border-sepia rounded shadow-xl px-5 py-4">
+      <div className="bg-parchment border border-sepia rounded shadow-xl px-5 py-4 short:py-2">
         {/* Timed out notice */}
         {round.timedOut && (
           <p
@@ -134,7 +132,7 @@ export function RevealOverlay({
 
         {/* Medal + label — pop in with scale animation */}
         {round.medal && (
-          <div className="flex items-center justify-center gap-2 mb-3">
+          <div className="flex items-center justify-center gap-2 mb-3 short:mb-1">
             <span
               className="text-2xl"
               style={{
@@ -160,7 +158,7 @@ export function RevealOverlay({
         )}
 
         {/* Stats row */}
-        <div className="flex items-center justify-around border-t border-b border-sepia py-3 mb-4">
+        <div className="flex items-center justify-around border-t border-b border-sepia py-3 mb-4 short:py-1 short:mb-2">
           {/* Distance — simple fade */}
           <div
             className="text-center"
@@ -212,13 +210,22 @@ export function RevealOverlay({
           )}
         </div>
 
+        {/* How big the full-points zone is here (the map shows it too) */}
+        <p
+          className="text-ink-light text-xs text-center -mt-2 mb-3 short:hidden"
+          style={{ fontFamily: "'Source Serif 4', serif" }}
+        >
+          Full points within {Math.round(zones.fullPointsKm / 5) * 5} km for this object
+        </p>
+
         {/* Next button */}
         <div
           className={`transition-opacity duration-200 ${nextVisible ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         >
           <button
             onClick={onNext}
-            className="w-full py-2.5 bg-ink text-cream rounded text-sm tracking-wide transition-transform hover:-translate-y-px hover:shadow-md active:translate-y-0"
+            disabled={!nextVisible}
+            className="w-full min-h-11 py-2.5 bg-ink text-cream rounded text-base tracking-wide transition-transform hover:-translate-y-px hover:shadow-md active:translate-y-0"
             style={{ fontFamily: "'Source Serif 4', serif" }}
           >
             {isLastRound ? "See Results →" : "Next Object →"}

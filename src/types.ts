@@ -8,6 +8,8 @@ export interface SeedObject {
   lng: number
   difficulty: Difficulty
   notes?: string
+  /** Scoring v2 scale in km (how spread out the answer's region is); from the seed pipeline */
+  scaleKm?: number
 }
 
 export interface MetObject {
@@ -35,6 +37,10 @@ export interface GameRound {
   medal: Medal | null
   hintsUsed: number
   timedOut: boolean
+  /** Epoch ms when this round's timer started; lets a reload resume the countdown */
+  startedAt?: number
+  /** Pin placed but not yet confirmed; submitted automatically if time runs out */
+  pendingGuess?: [number, number] | null
 }
 
 export interface GameState {
