@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { expect, test } from "@playwright/test"
 import {
+  DAILY_DATA,
   completedGame,
   expectNoHorizontalOverflow,
   expectNoOverlap,
@@ -179,12 +180,12 @@ test("results: fits the screen and the map doesn't trap scrolling", async ({ pag
 })
 
 test("a failed load shows an error with a working retry", async ({ page, context }) => {
-  await context.route(/seed-objects\.json/, (r) => r.fulfill({ status: 500, body: "" }))
+  await context.route(DAILY_DATA, (r) => r.fulfill({ status: 500, body: "" }))
   await page.goto("/")
   await page.getByRole("button", { name: "Begin" }).click()
   await expect(page.getByText("couldn't load today's objects")).toBeVisible()
 
-  await context.unroute(/seed-objects\.json/)
+  await context.unroute(DAILY_DATA)
   await page.getByRole("button", { name: "Try again" }).click()
   await expect(page.locator('[aria-label$="seconds remaining"]')).toHaveCount(1)
 })

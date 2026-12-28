@@ -8,6 +8,9 @@ const PNG = Buffer.from(
   "base64"
 )
 
+/** The files a day's objects load from: v1 dates read the first, v2 dates the second */
+export const DAILY_DATA = /seed-objects\.json|daily-v2\.json/
+
 /** Stub every external host the game talks to, so tests run offline. */
 export async function stubNetwork(context: BrowserContext, opts: { seedStatus?: number } = {}) {
   await context.route(/fonts\.(googleapis|gstatic)\.com/, (r) => r.abort())
@@ -36,7 +39,7 @@ export async function stubNetwork(context: BrowserContext, opts: { seedStatus?: 
     })
   })
   if (opts.seedStatus) {
-    await context.route(/seed-objects\.json/, (r) => r.fulfill({ status: opts.seedStatus, body: "" }))
+    await context.route(DAILY_DATA, (r) => r.fulfill({ status: opts.seedStatus, body: "" }))
   }
 }
 
